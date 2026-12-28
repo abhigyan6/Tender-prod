@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from core.impact_engine import analyze_amendments
 from core.models import TenderVersionRecord
 from core.risk_engine import build_bid_risk_summary
-from core.store import apply_impacts_to_checklist, save_checklist
+from core.store import apply_impacts_to_checklist, save_checklist, save_tender
 from core.version_engine import (
     build_version_history_response,
     evaluate_clause_version_lineage,
@@ -69,6 +69,7 @@ def compare(tender: UploadFile, amendment: UploadFile):
     tender_id = uuid4().hex
     with TemporaryDirectory() as folder:
         database = Path(folder) / "review.db"
+        save_tender(tender_id, tender.filename or "tender.pdf", clauses, db_path=database)
         save_checklist(tender_id, checklist, database)
         updated = apply_impacts_to_checklist(tender_id, impacts, database)
 

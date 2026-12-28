@@ -21,7 +21,13 @@ export function SettingsView({
         if (!controller.signal.aborted) setHealthInfo(info)
       })
       .catch(() => {
-        if (!controller.signal.aborted) setHealthErr('Unable to reach backend /health endpoint.')
+        if (!controller.signal.aborted) {
+          setHealthErr(
+            isDemo
+              ? 'Unable to reach demo /api/compare endpoint.'
+              : 'Unable to reach backend /health endpoint.',
+          )
+        }
       })
     return () => controller.abort()
   }, [])
