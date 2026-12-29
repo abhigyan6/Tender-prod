@@ -115,7 +115,7 @@ class _GeminiEmbedder:
         self._model = (
             model
             or os.environ.get("GEMINI_EMBEDDING_MODEL", "").strip()
-            or "text-embedding-004"
+            or "gemini-embedding-001"
         )
         self.engine_name = f"gemini:{self._model}"
 

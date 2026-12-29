@@ -217,31 +217,93 @@ Rules:
 """
 
 
-def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+_GEMINI_MODEL_CACHE: Optional[str] = None
+
+
+def _resolve_gemini_model(api_key: str) -> str:
+    """Resolve an active Gemini Flash model ID using the key's own model list (cached)."""
+    global _GEMINI_MODEL_CACHE
+    explicit = os.environ.get("GEMINI_MODEL", "").strip()
+    if explicit:
+        return explicit
+    if _GEMINI_MODEL_CACHE:
+        return _GEMINI_MODEL_CACHE
     try:
-        resp = requests.post(
-            url,
-            headers={"Content-Type": "application/json"},
-            json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "responseMimeType": "application/json",
-                    "temperature": 0.1,
-                },
-            },
-            timeout=30,
+        resp = requests.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
+            timeout=10,
         )
-        if resp.status_code != 200:
-            logger.warning("Gemini request failed with HTTP %s", resp.status_code)
+        if resp.status_code == 200:
+            models = resp.json().get("models", [])
+            supported = [
+                m.get("name", "").removeprefix("models/")
+                for m in models
+                if "generateContent" in (m.get("supportedGenerationMethods") or [])
+            ]
+            # Prefer non-lite, non-tts, non-image Flash models (newest first)
+            preferred = [
+                name
+                for name in supported
+                if "flash" in name
+                and not any(x in name for x in ("lite", "image", "audio", "tts", "thinking", "exp", "preview"))
+            ]
+            if not preferred:
+                preferred = [
+                    name
+                    for name in supported
+                    if "flash" in name and not any(x in name for x in ("image", "audio", "tts"))
+                ]
+            if preferred:
+                # Sort descending so newer versions like gemini-2.5-flash / gemini-3.x-flash come first
+                preferred.sort(reverse=True)
+                _GEMINI_MODEL_CACHE = preferred[0]
+                return _GEMINI_MODEL_CACHE
+            if supported:
+                _GEMINI_MODEL_CACHE = supported[0]
+                return _GEMINI_MODEL_CACHE
+    except Exception:
+        pass
+    return "gemini-flash-latest"
+
+
+def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
+    global _GEMINI_MODEL_CACHE
+    model = _resolve_gemini_model(api_key)
+    candidates = [model]
+    for fallback in ("gemini-flash-latest", "gemini-2.0-flash", "gemini-1.5-flash"):
+        if fallback not in candidates:
+            candidates.append(fallback)
+    for candidate in candidates:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate}:generateContent?key={api_key}"
+        try:
+            resp = requests.post(
+                url,
+                headers={"Content-Type": "application/json"},
+                json={
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "responseMimeType": "application/json",
+                        "temperature": 0.1,
+                    },
+                },
+                timeout=30,
+            )
+            if resp.status_code == 404:
+                logger.warning("Gemini model '%s' returned HTTP 404; trying fallback", candidate)
+                if candidate == _GEMINI_MODEL_CACHE:
+                    _GEMINI_MODEL_CACHE = None
+                continue
+            if resp.status_code != 200:
+                logger.warning("Gemini request failed with HTTP %s (model=%s)", resp.status_code, candidate)
+                return None
+            _GEMINI_MODEL_CACHE = candidate
+            data = resp.json()
+            text = data["candidates"][0]["content"]["parts"][0]["text"]
+            return _LLMImpactOutput.model_validate_json(_strip_json_fences(text))
+        except Exception as exc:
+            logger.warning("Gemini extraction/validation failed (model=%s): %s", candidate, exc)
             return None
-        data = resp.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"]
-        return _LLMImpactOutput.model_validate_json(_strip_json_fences(text))
-    except Exception as exc:
-        logger.warning("Gemini extraction/validation failed: %s", exc)
-        return None
+    return None
 
 
 def _call_openai_compat(prompt: str, url: str, api_key: str, model: str, provider: str) -> Optional[_LLMImpactOutput]:

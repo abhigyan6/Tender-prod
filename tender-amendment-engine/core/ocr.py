@@ -321,7 +321,7 @@ class GeminiVisionOcrBackend(OcrBackend):
         self._model = (
             os.environ.get("GEMINI_OCR_MODEL", "").strip()
             or os.environ.get("GEMINI_MODEL", "").strip()
-            or "gemini-2.5-flash"
+            or "gemini-flash-latest"
         )
         self.available = bool(self._api_key)
 

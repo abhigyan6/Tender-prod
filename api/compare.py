@@ -62,7 +62,7 @@ def _runtime_capabilities() -> dict:
         "dense_embeddings": {
             "available": gemini_key,
             "engine": (
-                f"gemini:{os.environ.get('GEMINI_EMBEDDING_MODEL', 'text-embedding-004').strip()}"
+                f"gemini:{os.environ.get('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001').strip()}"
                 if gemini_key
                 else "hashed_ngram"
             ),
