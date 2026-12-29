@@ -240,23 +240,33 @@ def _resolve_gemini_model(api_key: str) -> str:
                 for m in models
                 if "generateContent" in (m.get("supportedGenerationMethods") or [])
             ]
-            # Prefer non-lite, non-tts, non-image Flash models (newest first)
+            # Prefer standard versioned Gemini Flash text models (skip omni/lite/image/audio/tts/exp/preview)
             preferred = [
                 name
                 for name in supported
-                if "flash" in name
-                and not any(x in name for x in ("lite", "image", "audio", "tts", "thinking", "exp", "preview"))
+                if re.match(r"^gemini-\d+(?:\.\d+)?-flash$", name)
             ]
             if not preferred:
                 preferred = [
                     name
                     for name in supported
-                    if "flash" in name and not any(x in name for x in ("image", "audio", "tts"))
+                    if "flash" in name
+                    and not any(
+                        x in name
+                        for x in ("omni", "lite", "image", "audio", "tts", "thinking", "exp", "preview", "native")
+                    )
                 ]
             if preferred:
-                # Sort descending so newer versions like gemini-2.5-flash / gemini-3.x-flash come first
-                preferred.sort(reverse=True)
+                # Prefer highest numeric version first (e.g. gemini-3.8-flash > gemini-2.5-flash)
+                def _ver_key(n: str):
+                    m = re.match(r"^gemini-(\d+)(?:\.(\d+))?", n)
+                    return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
+
+                preferred.sort(key=_ver_key, reverse=True)
                 _GEMINI_MODEL_CACHE = preferred[0]
+                return _GEMINI_MODEL_CACHE
+            if "gemini-flash-latest" in supported:
+                _GEMINI_MODEL_CACHE = "gemini-flash-latest"
                 return _GEMINI_MODEL_CACHE
             if supported:
                 _GEMINI_MODEL_CACHE = supported[0]
@@ -270,7 +280,7 @@ def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
     global _GEMINI_MODEL_CACHE
     model = _resolve_gemini_model(api_key)
     candidates = [model]
-    for fallback in ("gemini-flash-latest", "gemini-2.0-flash", "gemini-1.5-flash"):
+    for fallback in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.0-flash", "gemini-1.5-flash"):
         if fallback not in candidates:
             candidates.append(fallback)
     for candidate in candidates:
@@ -288,8 +298,8 @@ def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
                 },
                 timeout=30,
             )
-            if resp.status_code == 404:
-                logger.warning("Gemini model '%s' returned HTTP 404; trying fallback", candidate)
+            if resp.status_code in (404, 429):
+                logger.warning("Gemini model '%s' returned HTTP %s; trying fallback", candidate, resp.status_code)
                 if candidate == _GEMINI_MODEL_CACHE:
                     _GEMINI_MODEL_CACHE = None
                 continue

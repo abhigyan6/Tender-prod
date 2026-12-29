@@ -335,56 +335,70 @@ class GeminiVisionOcrBackend(OcrBackend):
         if not image_bytes:
             return OcrResult(engine=self.name, success=False, error="Empty page image.")
 
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent?key={self._api_key}"
         prompt = (
             "Transcribe ALL visible text on this scanned tender document page verbatim. "
             "Preserve clause numbers, headings, dates, currency amounts, units, and tables "
             "(render tables using pipe-separated rows). Do NOT summarize, explain, or invent text. "
             "Return only the transcribed text."
         )
+        candidates = [self._model]
+        for fallback in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.0-flash"):
+            if fallback not in candidates:
+                candidates.append(fallback)
+        last_status = None
         try:
-            resp = requests.post(
-                url,
-                headers={"Content-Type": "application/json"},
-                json={
-                    "contents": [
-                        {
-                            "parts": [
-                                {"text": prompt},
-                                {
-                                    "inline_data": {
-                                        "mime_type": "image/png",
-                                        "data": base64.b64encode(image_bytes).decode("ascii"),
-                                    }
-                                },
-                            ]
-                        }
-                    ],
-                    "generationConfig": {"temperature": 0.0},
-                },
-                timeout=35,
-            )
-            if resp.status_code != 200:
-                return OcrResult(
-                    engine=self.name,
-                    success=False,
-                    error=f"Gemini Vision OCR returned HTTP {resp.status_code}.",
+            for candidate in candidates:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate}:generateContent?key={self._api_key}"
+                resp = requests.post(
+                    url,
+                    headers={"Content-Type": "application/json"},
+                    json={
+                        "contents": [
+                            {
+                                "parts": [
+                                    {"text": prompt},
+                                    {
+                                        "inline_data": {
+                                            "mime_type": "image/png",
+                                            "data": base64.b64encode(image_bytes).decode("ascii"),
+                                        }
+                                    },
+                                ]
+                            }
+                        ],
+                        "generationConfig": {"temperature": 0.0},
+                    },
+                    timeout=35,
                 )
-            data = resp.json()
-            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            text = "\n".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
-            if not text:
+                last_status = resp.status_code
+                if resp.status_code in (404, 429):
+                    continue
+                if resp.status_code != 200:
+                    return OcrResult(
+                        engine=self.name,
+                        success=False,
+                        error=f"Gemini Vision OCR returned HTTP {resp.status_code}.",
+                    )
+                data = resp.json()
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                text = "\n".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+                if not text:
+                    return OcrResult(
+                        engine=self.name,
+                        success=False,
+                        error="Gemini Vision OCR returned empty text.",
+                    )
                 return OcrResult(
+                    text=text,
+                    confidence=None,
                     engine=self.name,
-                    success=False,
-                    error="Gemini Vision OCR returned empty text.",
+                    success=True,
+                    warnings=["Page text recovered via Gemini Vision OCR; verify critical numbers against the original scan."],
                 )
             return OcrResult(
-                text=text,
-                confidence=None,
                 engine=self.name,
-                success=True,
-                warnings=["Page text recovered via Gemini Vision OCR; verify critical numbers against the original scan."],
+                success=False,
+                error=f"Gemini Vision OCR failed across fallback models (last HTTP {last_status}).",
             )
         except Exception as exc:
             logger.warning("Gemini Vision OCR failed: %s", exc)
