@@ -79,8 +79,42 @@ def _runtime_capabilities() -> dict:
 
 
 @app.get("/api/compare")
-def health():
-    return {"status": "ok", **_runtime_capabilities()}
+def health(probe: bool = False):
+    data = {"status": "ok", **_runtime_capabilities()}
+    if probe:
+        import requests as _req
+        from core.impact_engine import _resolve_gemini_model
+
+        gk = os.environ.get("GEMINI_API_KEY", "").strip()
+        probe_out: dict = {}
+        if gk:
+            model = _resolve_gemini_model(gk)
+            probe_out["resolved_model"] = model
+            try:
+                r = _req.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gk}",
+                    json={"contents": [{"parts": [{"text": "Reply OK"}]}]},
+                    timeout=10,
+                )
+                probe_out["llm_status"] = r.status_code
+                if r.status_code != 200:
+                    probe_out["llm_error"] = r.json().get("error", {}).get("message", "")[:200]
+            except Exception as exc:
+                probe_out["llm_error"] = str(exc)[:200]
+            emb_model = os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip()
+            try:
+                er = _req.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{emb_model}:batchEmbedContents?key={gk}",
+                    json={"requests": [{"model": f"models/{emb_model}", "content": {"parts": [{"text": "test"}]}}]},
+                    timeout=10,
+                )
+                probe_out["embed_status"] = er.status_code
+                if er.status_code != 200:
+                    probe_out["embed_error"] = er.json().get("error", {}).get("message", "")[:200]
+            except Exception as exc:
+                probe_out["embed_error"] = str(exc)[:200]
+        data["probe"] = probe_out
+    return data
 
 
 @app.post("/api/compare")
