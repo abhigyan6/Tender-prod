@@ -4,6 +4,8 @@ import json
 import logging
 import os
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -225,12 +227,11 @@ def _resolve_gemini_model(api_key: str) -> str:
     return "gemini-flash-lite-latest"
 
 
-def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
+def _call_gemini(prompt: str, api_key: str, timeout_sec: float = 10.0) -> Optional[_LLMImpactOutput]:
     model = _resolve_gemini_model(api_key)
     candidates = [model]
-    for fallback in ("gemini-flash-lite-latest", "gemini-flash-latest", "gemini-3.5-flash", "gemini-3.8-flash"):
-        if fallback not in candidates:
-            candidates.append(fallback)
+    if "gemini-flash-lite-latest" not in candidates:
+        candidates.append("gemini-flash-lite-latest")
     for candidate in candidates:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate}:generateContent?key={api_key}"
         try:
@@ -244,7 +245,7 @@ def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
                         "temperature": 0.1,
                     },
                 },
-                timeout=15,
+                timeout=max(2.0, timeout_sec),
             )
             if resp.status_code in (404, 429):
                 logger.warning("Gemini model '%s' returned HTTP %s; trying fallback", candidate, resp.status_code)
@@ -257,7 +258,7 @@ def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
             return _LLMImpactOutput.model_validate_json(_strip_json_fences(text))
         except Exception as exc:
             logger.warning("Gemini extraction/validation failed (model=%s): %s", candidate, exc)
-            continue
+            return None
     return None
 
 
@@ -292,17 +293,26 @@ def _call_llm_structured(
     amendment: AmendmentItem,
     match_result: MatchResult,
     candidate_checklist: list[ChecklistItem],
+    deadline: Optional[float] = None,
 ) -> tuple[Optional[_LLMImpactOutput], str]:
     """
     Prioritize Gemini REST API, then Groq, then OpenAI, returning (output, provider_used).
-    Falls back to (None, "heuristic") if no provider succeeds.
+    Falls back to (None, "heuristic") if no provider succeeds or the time budget expires.
     """
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining < 2.0:
+            return None, "heuristic"
+        timeout_sec = min(10.0, remaining)
+    else:
+        timeout_sec = 10.0
+
     load_local_env()
     prompt = _build_llm_prompt(amendment, match_result, candidate_checklist)
 
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if gemini_key:
-        out = _call_gemini(prompt, gemini_key)
+        out = _call_gemini(prompt, gemini_key, timeout_sec=timeout_sec)
         if out is not None:
             return out, "gemini"
 
@@ -340,12 +350,13 @@ def analyze_amendments(
     use_dense_model: bool = True,
     tender_quality: Optional[DocumentExtractionQuality] = None,
     amendment_quality: Optional[DocumentExtractionQuality] = None,
+    llm_budget_seconds: Optional[float] = None,
 ) -> list[AmendmentImpact]:
     """
     Run Phase 2 semantic change detection:
       1. Multi-signal hybrid clause matching (exact, BM25, dense/FAISS, RRF, title, moved/renamed).
       2. Deterministic structured semantic extraction (categories, normalized values, dates, FY windows).
-      3. Optional LLM refinement (Gemini/Groq/OpenAI) with prompt-injection delimiters.
+      3. Optional LLM refinement (Gemini/Groq/OpenAI) executed in parallel with a bounded time budget.
       4. Evidence grounding verification against actual source excerpts and page numbers.
       5. Calibrated confidence scoring (never blindly trusting LLM confidence).
       6. Token-level side-by-side diff segments.
@@ -354,16 +365,41 @@ def analyze_amendments(
     valid_chk_ids = {c.item_id for c in checklist}
     impacts: list[AmendmentImpact] = []
 
+    prepared: list[tuple[AmendmentItem, MatchResult, list[ChecklistItem], bool, object]] = []
     for amd in amendments:
         match_res = matcher.match(amd)
         matched_clause = match_res.best_clause
         candidates_chk = _find_candidate_checklist_items(matched_clause, amd, checklist)
         heuristic_ambiguous = _detect_ambiguity(amd.raw_text)
-
-        # Always compute deterministic structured semantic analysis first
         sem = analyze_semantic_change(matched_clause, amd)
+        prepared.append((amd, match_res, candidates_chk, heuristic_ambiguous, sem))
 
-        llm_out, provider_used = _call_llm_structured(amd, match_res, candidates_chk)
+    deadline = (time.monotonic() + llm_budget_seconds) if llm_budget_seconds is not None else None
+    has_llm_key = bool(
+        os.environ.get("GEMINI_API_KEY", "").strip()
+        or os.environ.get("GROQ_API_KEY", "").strip()
+        or os.environ.get("OPENAI_API_KEY", "").strip()
+    )
+
+    if has_llm_key and len(prepared) > 1:
+        max_workers = min(6, len(prepared))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            llm_results = list(
+                pool.map(
+                    lambda row: _call_llm_structured(row[0], row[1], row[2], deadline=deadline),
+                    prepared,
+                )
+            )
+    else:
+        llm_results = [
+            _call_llm_structured(amd, match_res, candidates_chk, deadline=deadline)
+            for amd, match_res, candidates_chk, _, _ in prepared
+        ]
+
+    for (amd, match_res, candidates_chk, heuristic_ambiguous, sem), (llm_out, provider_used) in zip(
+        prepared, llm_results
+    ):
+        matched_clause = match_res.best_clause
 
         if llm_out is not None:
             change_category: ChangeCategory = llm_out.change_category or sem.change_category

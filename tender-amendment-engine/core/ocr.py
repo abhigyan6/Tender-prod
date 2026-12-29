@@ -342,9 +342,8 @@ class GeminiVisionOcrBackend(OcrBackend):
             "Return only the transcribed text."
         )
         candidates = [self._model]
-        for fallback in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.0-flash"):
-            if fallback not in candidates:
-                candidates.append(fallback)
+        if "gemini-flash-lite-latest" not in candidates:
+            candidates.append("gemini-flash-lite-latest")
         last_status = None
         try:
             for candidate in candidates:
@@ -368,7 +367,7 @@ class GeminiVisionOcrBackend(OcrBackend):
                         ],
                         "generationConfig": {"temperature": 0.0},
                     },
-                    timeout=35,
+                    timeout=12,
                 )
                 last_status = resp.status_code
                 if resp.status_code in (404, 429):

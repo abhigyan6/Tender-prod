@@ -87,6 +87,18 @@ function readReviewerName(): string {
 
 function toFriendlyError(stage: Progress, error: unknown): FriendlyError {
   if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+    if (isDemo) {
+      if (error.status === 504) {
+        return {
+          title: 'Analysis timed out on the server.',
+          detail: 'This document took longer than the 60s cloud limit. Try a shorter extract or split the corrigendum.',
+        }
+      }
+      return {
+        title: 'The cloud analysis service ran into a problem.',
+        detail: 'Please try again in a moment, or use a shorter PDF extract.',
+      }
+    }
     return {
       title: 'Couldn’t reach the checking service.',
       detail: 'Make sure the FastAPI backend is running on port 8000, then try again.',

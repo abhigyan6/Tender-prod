@@ -183,6 +183,7 @@ def compare(
         use_dense_model=dense_enabled,
         tender_quality=None if is_chained else tender_doc.quality,  # type: ignore[possibly-undefined]
         amendment_quality=amendment_doc.quality,
+        llm_budget_seconds=28.0,
     )
 
     with TemporaryDirectory() as folder:
