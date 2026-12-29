@@ -217,70 +217,18 @@ Rules:
 """
 
 
-_GEMINI_MODEL_CACHE: Optional[str] = None
-
-
 def _resolve_gemini_model(api_key: str) -> str:
-    """Resolve an active Gemini Flash model ID using the key's own model list (cached)."""
-    global _GEMINI_MODEL_CACHE
+    """Resolve a fast, active Gemini Flash model ID (respecting GEMINI_MODEL env var)."""
     explicit = os.environ.get("GEMINI_MODEL", "").strip()
     if explicit:
         return explicit
-    if _GEMINI_MODEL_CACHE:
-        return _GEMINI_MODEL_CACHE
-    try:
-        resp = requests.get(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}",
-            timeout=10,
-        )
-        if resp.status_code == 200:
-            models = resp.json().get("models", [])
-            supported = [
-                m.get("name", "").removeprefix("models/")
-                for m in models
-                if "generateContent" in (m.get("supportedGenerationMethods") or [])
-            ]
-            # Prefer standard versioned Gemini Flash text models (skip omni/lite/image/audio/tts/exp/preview)
-            preferred = [
-                name
-                for name in supported
-                if re.match(r"^gemini-\d+(?:\.\d+)?-flash$", name)
-            ]
-            if not preferred:
-                preferred = [
-                    name
-                    for name in supported
-                    if "flash" in name
-                    and not any(
-                        x in name
-                        for x in ("omni", "lite", "image", "audio", "tts", "thinking", "exp", "preview", "native")
-                    )
-                ]
-            if preferred:
-                # Prefer highest numeric version first (e.g. gemini-3.8-flash > gemini-2.5-flash)
-                def _ver_key(n: str):
-                    m = re.match(r"^gemini-(\d+)(?:\.(\d+))?", n)
-                    return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
-
-                preferred.sort(key=_ver_key, reverse=True)
-                _GEMINI_MODEL_CACHE = preferred[0]
-                return _GEMINI_MODEL_CACHE
-            if "gemini-flash-latest" in supported:
-                _GEMINI_MODEL_CACHE = "gemini-flash-latest"
-                return _GEMINI_MODEL_CACHE
-            if supported:
-                _GEMINI_MODEL_CACHE = supported[0]
-                return _GEMINI_MODEL_CACHE
-    except Exception:
-        pass
-    return "gemini-flash-latest"
+    return "gemini-flash-lite-latest"
 
 
 def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
-    global _GEMINI_MODEL_CACHE
     model = _resolve_gemini_model(api_key)
     candidates = [model]
-    for fallback in ("gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.0-flash", "gemini-1.5-flash"):
+    for fallback in ("gemini-flash-lite-latest", "gemini-flash-latest", "gemini-3.5-flash", "gemini-3.8-flash"):
         if fallback not in candidates:
             candidates.append(fallback)
     for candidate in candidates:
@@ -296,23 +244,20 @@ def _call_gemini(prompt: str, api_key: str) -> Optional[_LLMImpactOutput]:
                         "temperature": 0.1,
                     },
                 },
-                timeout=30,
+                timeout=15,
             )
             if resp.status_code in (404, 429):
                 logger.warning("Gemini model '%s' returned HTTP %s; trying fallback", candidate, resp.status_code)
-                if candidate == _GEMINI_MODEL_CACHE:
-                    _GEMINI_MODEL_CACHE = None
                 continue
             if resp.status_code != 200:
                 logger.warning("Gemini request failed with HTTP %s (model=%s)", resp.status_code, candidate)
                 return None
-            _GEMINI_MODEL_CACHE = candidate
             data = resp.json()
             text = data["candidates"][0]["content"]["parts"][0]["text"]
             return _LLMImpactOutput.model_validate_json(_strip_json_fences(text))
         except Exception as exc:
             logger.warning("Gemini extraction/validation failed (model=%s): %s", candidate, exc)
-            return None
+            continue
     return None
 
 
