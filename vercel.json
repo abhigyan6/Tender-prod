@@ -3,7 +3,7 @@
   "outputDirectory": "tender-amendment-engine/frontend/dist",
   "functions": {
     "api/compare.py": {
-      "maxDuration": 60,
+      "maxDuration": 300,
       "includeFiles": "tender-amendment-engine/core/**"
     },
     "api/report.py": {

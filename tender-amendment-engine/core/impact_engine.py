@@ -12,6 +12,7 @@ from typing import Optional
 import requests
 from pydantic import BaseModel, Field
 
+from core.form_changes import OPENING, form_change
 from core.matcher import HybridClauseMatcher, MatchResult, _extract_core_identifier
 from core.models import (
     AffectedChecklistAction,
@@ -367,11 +368,20 @@ def analyze_amendments(
 
     prepared: list[tuple[AmendmentItem, MatchResult, list[ChecklistItem], bool, object]] = []
     for amd in amendments:
-        match_res = matcher.match(amd)
+        field = form_change(amd, clauses)
+        match_res = field[0] if field else matcher.match(amd)
         matched_clause = match_res.best_clause
         candidates_chk = _find_candidate_checklist_items(matched_clause, amd, checklist)
         heuristic_ambiguous = _detect_ambiguity(amd.raw_text)
-        sem = analyze_semantic_change(matched_clause, amd)
+        sem = field[1] if field else analyze_semantic_change(matched_clause, amd)
+        if field:
+            candidates_chk = [c for c in checklist if matched_clause and matched_clause.clause_id in c.linked_clause_ids]
+            if not candidates_chk:
+                item = ChecklistItem(item_id="CHK-" + os.urandom(6).hex(),
+                                     title=sem.changed_parameter, description=sem.action_required)
+                checklist.append(item)
+                candidates_chk = [item]
+            match_res.signals["structured_form"] = True
         prepared.append((amd, match_res, candidates_chk, heuristic_ambiguous, sem))
 
     deadline = (time.monotonic() + llm_budget_seconds) if llm_budget_seconds is not None else None
@@ -381,19 +391,23 @@ def analyze_amendments(
         or os.environ.get("OPENAI_API_KEY", "").strip()
     )
 
+    def refine(row):
+        if row[1].signals.get("structured_form"):
+            return None, "heuristic"
+        return _call_llm_structured(row[0], row[1], row[2], deadline=deadline)
+
     if has_llm_key and len(prepared) > 1:
         max_workers = min(6, len(prepared))
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             llm_results = list(
                 pool.map(
-                    lambda row: _call_llm_structured(row[0], row[1], row[2], deadline=deadline),
+                    refine,
                     prepared,
                 )
             )
     else:
         llm_results = [
-            _call_llm_structured(amd, match_res, candidates_chk, deadline=deadline)
-            for amd, match_res, candidates_chk, _, _ in prepared
+            refine(row) for row in prepared
         ]
 
     for (amd, match_res, candidates_chk, heuristic_ambiguous, sem), (llm_out, provider_used) in zip(
@@ -457,18 +471,30 @@ def analyze_amendments(
             llm_review_flag = False
             llm_review_reason = None
 
+        if any(q and q.unreadable_pages for q in (tender_quality, amendment_quality)):
+            llm_review_flag = True
+            llm_review_reason = "Some pages could not be read. Check the original documents."
+        if change_category == "DEADLINE_CHANGE" and not old_value:
+            change_direction = "UNKNOWN"
+            llm_review_flag = True
+            llm_review_reason = "Verify the prior date against the original schedule."
         # Evidence grounding against actual source text
         orig_excerpt = (
             _excerpt(matched_clause.text) if matched_clause else "No matching original clause found."
         )
-        amd_excerpt = _excerpt(amd.raw_text)
+        if matched_clause and match_res.signals.get("structured_form"):
+            source = " ".join(matched_clause.text.split())
+            anchor = OPENING.search(source) if amd.form_field == "technical_opening" else re.search("infrastructure", source, re.I)
+            if anchor:
+                orig_excerpt = source[max(0, anchor.start()-80):anchor.end()+150]
+        amd_excerpt = _excerpt(amd.raw_text, 600 if amd.form_field else 240)
         evidence = build_evidence_grounding(
             matched_clause=matched_clause,
             amendment=amd,
             original_excerpt=orig_excerpt,
             amendment_excerpt=amd_excerpt,
             quoted_old_value=old_value,
-            quoted_new_value=new_value,
+            quoted_new_value=sem.new_date if amd.form_field == "technical_opening" else new_value,
         )
 
         # Calibrated confidence (never blindly trusts LLM confidence)
@@ -518,7 +544,7 @@ def analyze_amendments(
             reasons.extend(evidence.verification_notes)
 
         needs_human_review = bool(
-            not is_unchanged
+            llm_review_flag or not is_unchanged
             and (
                 confidence < 0.72
                 or match_res.is_tie

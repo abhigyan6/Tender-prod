@@ -27,7 +27,7 @@ from core.models import (
     TenderClause,
     TenderVersionRecord,
 )
-from core.ocr import detect_ocr_capabilities
+from core.ocr import EmbeddedEnglishOCR, detect_ocr_capabilities
 from core.risk_engine import build_bid_risk_summary
 from core.store import apply_impacts_to_checklist, save_checklist, save_tender
 from core.version_engine import (
@@ -114,13 +114,13 @@ def compare(
 
     caps = _runtime_capabilities()
     ocr_enabled = any(caps["ocr"].values())
-    dense_enabled = bool(caps["dense_embeddings"]["available"])
+    local_ocr = EmbeddedEnglishOCR() if EmbeddedEnglishOCR.available else None
 
     try:
         amendment_doc = parse_amendment_document(
             amendment.file.read(),
             document_name=resolved_amd_name,
-            enable_ocr=ocr_enabled,
+            enable_ocr=ocr_enabled, ocr_backend=local_ocr,
         )
     except Exception as exc:
         raise HTTPException(422, "Use readable, unlocked PDF documents.") from exc
@@ -158,7 +158,7 @@ def compare(
             tender_doc = parse_tender_document(
                 tender.file.read(),
                 document_name=resolved_tender_name,
-                enable_ocr=ocr_enabled,
+                enable_ocr=ocr_enabled, ocr_backend=local_ocr,
             )
         except Exception as exc:
             raise HTTPException(422, "Use readable, unlocked PDF documents.") from exc
@@ -172,7 +172,7 @@ def compare(
 
     amendments = amendment_doc.amendments
     if not clauses or not amendments:
-        raise HTTPException(422, "Both PDFs must contain selectable text.")
+        raise HTTPException(422, "Unable to read enough content from both PDFs. Check the scans.")
     if len(clauses) > 500 or len(amendments) > 100:
         raise HTTPException(422, "These documents exceed the demo limit. Try a shorter extract.")
 
@@ -180,7 +180,7 @@ def compare(
         clauses=clauses,
         amendments=amendments,
         checklist=checklist,
-        use_dense_model=dense_enabled,
+        use_dense_model=bool(caps["dense_embeddings"]["available"]) and not any(a.form_field for a in amendments),
         tender_quality=None if is_chained else tender_doc.quality,  # type: ignore[possibly-undefined]
         amendment_quality=amendment_doc.quality,
         llm_budget_seconds=28.0,

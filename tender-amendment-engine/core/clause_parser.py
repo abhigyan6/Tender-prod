@@ -529,6 +529,7 @@ def _compute_quality(
     warnings: list[ExtractionWarning],
     ocr_enabled: bool,
     tender_id_detected: Optional[str] = None,
+    amendment_count: int = 0,
 ) -> DocumentExtractionQuality:
     total = len(raw_pages)
     readable_pages = sum(1 for p in raw_pages if p.readable)
@@ -568,10 +569,10 @@ def _compute_quality(
         ratio = readable_pages / total
         score = int(round(ratio * 100))
         low_conf_ocr = sum(1 for w in warnings if w.code == "OCR_LOW_CONFIDENCE")
-        score -= low_conf_ocr * 8
+        score -= round(8 * low_conf_ocr / total)
         if unreadable:
             score -= min(15, len(unreadable) * 5)
-        if clauses == [] and total > 0:
+        if not clauses and not amendment_count and total > 0:
             score = min(score, 25)
         score = max(0, min(100, score))
 
@@ -922,6 +923,21 @@ def _parse_amendments_from_raw_pages(
                 items.extend(tbl_items)
                 item_counter += len(tbl_items)
 
+        from core.form_changes import form_parts
+        parts = form_parts("\n".join(line for line, _, _ in page_obj.lines))
+        if parts:
+            flush()
+            for index, part in enumerate(parts):
+                item_counter += 1
+                items.append(AmendmentItem(
+                    amendment_id=f"AMD-{item_counter}", raw_text=part,
+                    form_field="technical_opening" if index == 0 else "note",
+                    page_number=page_obj.page_number, page_numbers=[page_obj.page_number],
+                    extraction_method=page_obj.method, document_name=document_name,
+                    ocr_confidence=page_obj.ocr_confidence,
+                ))
+            continue
+
         # 2. Extract numbered / paragraph amendment items from page text
         for raw_line, _, _ in page_obj.lines:
             line = raw_line.strip()
@@ -1045,6 +1061,7 @@ def parse_amendment_document(
         raw_pages=raw_pages,
         removed_counts=removed_counts,
         clauses=[],
+        amendment_count=len(amendments),
         tables=all_tables,
         warnings=warnings,
         ocr_enabled=enable_ocr,

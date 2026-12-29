@@ -91,7 +91,7 @@ function toFriendlyError(stage: Progress, error: unknown): FriendlyError {
       if (error.status === 504) {
         return {
           title: 'Analysis timed out on the server.',
-          detail: 'This document took longer than the 60s cloud limit. Try a shorter extract or split the corrigendum.',
+          detail: 'The server reached its time limit. Retry with searchable PDFs to reduce processing time.',
         }
       }
       return {

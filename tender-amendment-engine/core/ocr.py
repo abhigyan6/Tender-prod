@@ -19,6 +19,7 @@ import base64
 import logging
 import os
 import shutil
+from pathlib import Path
 import threading
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -420,6 +421,28 @@ class UnavailableOcrBackend(OcrBackend):
         )
 
 
+class EmbeddedEnglishOCR(OcrBackend):
+    """Read scans in-process without sending a request for every page."""
+    name = "pymupdf_tesseract"
+    data = Path(__file__).resolve().parent / "tessdata"
+    available = (data / "eng.traineddata").is_file()
+
+    def read_page(self, page, dpi):
+        # Bound raster size even for large-format pages.
+        dpi = min(dpi, int(3000 * 72 / max(page.rect.width, page.rect.height)))
+        for resolution in dict.fromkeys((min(160, dpi), dpi)):
+            try:
+                tp = page.get_textpage_ocr(language="eng", full=True, dpi=resolution,
+                                           tessdata=str(self.data))
+                text = page.get_text(textpage=tp).strip()
+                if sum(c.isalnum() for c in text) >= 20:
+                    return OcrResult(text=text, engine=self.name, success=True,
+                                     warnings=["Check OCR text and numbers against the scan."])
+            except Exception as exc:
+                logger.warning("Embedded OCR failed: %s", exc)
+        return OcrResult(engine=self.name, error="Could not read this scan.")
+
+
 def detect_ocr_capabilities() -> dict[str, bool]:
     """Inspect which optional OCR backends are available in the current runtime."""
     return {
@@ -427,7 +450,7 @@ def detect_ocr_capabilities() -> dict[str, bool]:
         "paddleocr": PaddleOcrBackend().available,
         "tesseract": TesseractOcrBackend().available,
         "easyocr": EasyOcrBackend().available,
-        "pymupdf_tessdata": bool(os.environ.get("TESSDATA_PREFIX")),
+        "pymupdf_tessdata": EmbeddedEnglishOCR.available or bool(os.environ.get("TESSDATA_PREFIX")),
     }
 
 
@@ -487,6 +510,8 @@ def ocr_pdf_page(
     """Run OCR on a single PyMuPDF page, falling back cleanly if unavailable or failing."""
     active_backend = backend or get_ocr_backend()
 
+    if isinstance(active_backend, EmbeddedEnglishOCR):
+        return active_backend.read_page(page, dpi)
     if not active_backend.available:
         # Optional built-in PyMuPDF Tesseract path if TESSDATA_PREFIX is configured
         tessdata = os.environ.get("TESSDATA_PREFIX")

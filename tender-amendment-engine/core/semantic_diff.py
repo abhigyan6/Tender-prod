@@ -587,6 +587,9 @@ def analyze_semantic_change(
     combined_context = f"{matched_clause.title if matched_clause else ''} {old_text} {new_text}"
 
     date_kind = detect_date_kind(new_text) or detect_date_kind(old_text)
+    # The submission date may only anchor a validity period.
+    if "bid validity" in new_text.lower() and re.search(r"\d+\s+days", new_text, re.I) and not detect_date_kind(new_text):
+        date_kind = None
     parameter = infer_changed_parameter(combined_context, date_kind=date_kind)
 
     fy_old = extract_financial_years(old_text)

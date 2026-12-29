@@ -161,6 +161,7 @@ class TenderClause(BaseModel):
 
 
 class AmendmentItem(BaseModel):
+    form_field: Optional[str] = None
     amendment_id: str
     raw_text: str
     referenced_clause_hint: Optional[str] = None

@@ -422,7 +422,7 @@ def test_invalid_and_empty_pdfs_raise_clean_errors():
 
 def test_ocr_capabilities_dict_and_markdown_formatter():
     caps = detect_ocr_capabilities()
-    assert set(caps.keys()) == {"paddleocr", "tesseract", "easyocr", "pymupdf_tessdata"}
+    assert set(caps.keys()) == {"paddleocr", "tesseract", "easyocr", "pymupdf_tessdata", "gemini_vision"}
     md = format_table_markdown(["Col A", "Col B"], [["1", "2|3"]])
     assert "| Col A | Col B |" in md
     assert "2\\|3" in md
