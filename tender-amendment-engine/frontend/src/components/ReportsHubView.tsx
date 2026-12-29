@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Download, FileSpreadsheet, FileText, LoaderCircle } from 'lucide-react'
-import { downloadCompliancePdf, getChecklist, getReport, isDemo, listTenders } from '../api'
+import { downloadCompliancePdf, getChecklist, getReport, listTenders } from '../api'
 import { exportChecklistCsv } from '../lib/csv'
 import { RISK_LEVEL_STYLE, formatTimestamp } from '../lib/display'
 import type { TenderSummaryItem } from '../types'
@@ -11,13 +11,12 @@ export function ReportsHubView({
   onOpenTender: (tenderId: string, filename: string) => void
 }) {
   const [tenders, setTenders] = useState<TenderSummaryItem[]>([])
-  const [loading, setLoading] = useState(!isDemo)
+  const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState('')
 
   useEffect(() => {
-    if (isDemo) return
     const controller = new AbortController()
     listTenders(controller.signal)
       .then((rows) => {
@@ -98,11 +97,7 @@ export function ReportsHubView({
         </p>
       )}
 
-      {isDemo ? (
-        <div className="td-card p-8 text-center text-sm font-medium text-slate-700">
-          In stateless demo mode, open your active tender and use Export CSV or Print / Save PDF directly.
-        </div>
-      ) : loading ? (
+      {loading ? (
         <div className="td-card flex items-center justify-center gap-2 py-16 text-sm font-bold text-black uppercase">
           <LoaderCircle className="size-5 animate-spin text-[#ff5ca8]" aria-hidden />
           Loading stored tenders…

@@ -5,6 +5,10 @@
     "api/compare.py": {
       "maxDuration": 60,
       "includeFiles": "tender-amendment-engine/core/**"
+    },
+    "api/report.py": {
+      "maxDuration": 60,
+      "includeFiles": "tender-amendment-engine/core/**"
     }
   },
   "headers": [

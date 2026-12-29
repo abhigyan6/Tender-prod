@@ -11,7 +11,7 @@ import {
   LoaderCircle,
   UserCheck,
 } from 'lucide-react'
-import { getDashboardSummary, isDemo } from '../api'
+import { getDashboardSummary } from '../api'
 import type { PlatformDashboardSummary, RiskLevel } from '../types'
 import { RISK_LEVEL_STYLE, formatTimestamp } from '../lib/display'
 import { ProvenanceBadge } from './Badges'
@@ -38,11 +38,10 @@ export function DashboardView({
   onOpenEval: () => void
 }) {
   const [summary, setSummary] = useState<PlatformDashboardSummary | null>(null)
-  const [loading, setLoading] = useState(!isDemo)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (isDemo) return
     const controller = new AbortController()
     getDashboardSummary(controller.signal)
       .then((data) => {
@@ -58,29 +57,6 @@ export function DashboardView({
       })
     return () => controller.abort()
   }, [])
-
-  if (isDemo) {
-    return (
-      <main className="mx-auto w-full max-w-5xl px-4 py-12 sm:px-6">
-        <div className="td-card-lg p-8 text-center">
-          <span className="td-tag-pink">Demo Mode</span>
-          <h1 className="display-title mt-4">Portfolio Overview</h1>
-          <p className="mx-auto mt-3 max-w-xl text-sm text-slate-700">
-            The portfolio dashboard reads persistent records from the FastAPI SQLite backend. In stateless demo mode,
-            start a comparison to analyze documents inside this browser tab.
-          </p>
-          <button
-            type="button"
-            onClick={onNewTender}
-            className="td-btn-primary mt-6 inline-flex items-center gap-2 px-5 py-3 text-sm uppercase"
-          >
-            <FilePlus2 className="size-4" aria-hidden />
-            Start New Analysis
-          </button>
-        </div>
-      </main>
-    )
-  }
 
   if (loading) {
     return (

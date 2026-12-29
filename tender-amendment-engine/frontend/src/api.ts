@@ -1,3 +1,16 @@
+import {
+  deleteDemoTender,
+  getDemoAuditEvents,
+  getDemoChecklistState,
+  getDemoDashboardSummary,
+  getDemoDependencyGraph,
+  getDemoExecutiveReport,
+  getDemoTenderVersions,
+  getWorkspace,
+  listDemoTenders,
+  reviewDemoChecklistItem,
+  saveDemoChecklist,
+} from './lib/demoStore'
 import type {
   AmendmentAnalysisResponse,
   AuditEventRecord,
@@ -5,14 +18,17 @@ import type {
   ChecklistItem,
   ChecklistStateResponse,
   ChecklistStatus,
+  ClauseVersionEntry,
   ConsolidatedRequirement,
   DependencyGraphResponse,
   EvaluationReport,
   ExecutiveReportResponse,
   PlatformDashboardSummary,
+  TenderClause,
   TenderIngestResponse,
   TenderSummaryItem,
   TenderVersionHistoryResponse,
+  TenderVersionRecord,
 } from './types'
 
 const BASE = '/api'
@@ -52,7 +68,6 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null)
     const detail = readDetail(body)
-    // The dev proxy answers with an empty 5xx when the backend is down.
     throw new ApiError(
       detail ?? (response.status >= 500 ? 'The checking service is not responding.' : `Request failed (${response.status}).`),
       response.status,
@@ -157,11 +172,13 @@ export function analyzeAmendment(
   )
 }
 
-export function getChecklist(tenderId: string, signal?: AbortSignal): Promise<ChecklistStateResponse> {
+export async function getChecklist(tenderId: string, signal?: AbortSignal): Promise<ChecklistStateResponse> {
+  if (isDemo) return getDemoChecklistState(tenderId)
   return request(`/checklist/${encodeURIComponent(tenderId)}`, { signal })
 }
 
-export function saveChecklist(tenderId: string, items: ChecklistItem[]): Promise<ChecklistItem[]> {
+export async function saveChecklist(tenderId: string, items: ChecklistItem[]): Promise<ChecklistItem[]> {
+  if (isDemo) return saveDemoChecklist(tenderId, items)
   return request(`/checklist/${encodeURIComponent(tenderId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -169,7 +186,8 @@ export function saveChecklist(tenderId: string, items: ChecklistItem[]): Promise
   })
 }
 
-export function getReport(tenderId: string, signal?: AbortSignal): Promise<ExecutiveReportResponse> {
+export async function getReport(tenderId: string, signal?: AbortSignal): Promise<ExecutiveReportResponse> {
+  if (isDemo) return getDemoExecutiveReport(tenderId)
   return request(`/report/${encodeURIComponent(tenderId)}`, { signal })
 }
 
@@ -185,10 +203,11 @@ export function getBidRisk(
   return request(`/risk/${encodeURIComponent(tenderId)}${qs ? `?${qs}` : ''}`, { signal })
 }
 
-export function getTenderVersions(
+export async function getTenderVersions(
   tenderId: string,
   signal?: AbortSignal,
 ): Promise<TenderVersionHistoryResponse> {
+  if (isDemo) return getDemoTenderVersions(tenderId)
   return request(`/tenders/${encodeURIComponent(tenderId)}/versions`, { signal })
 }
 
@@ -201,20 +220,22 @@ export function getEffectiveRequirements(
   return request(`/tenders/${encodeURIComponent(tenderId)}/effective${qs}`, { signal })
 }
 
-export function getDependencyGraph(
+export async function getDependencyGraph(
   tenderId: string,
   rebuild = false,
   signal?: AbortSignal,
 ): Promise<DependencyGraphResponse> {
+  if (isDemo) return getDemoDependencyGraph(tenderId)
   const qs = rebuild ? '?rebuild=true' : ''
   return request(`/tenders/${encodeURIComponent(tenderId)}/graph${qs}`, { signal })
 }
 
-export function reviewChecklistItem(
+export async function reviewChecklistItem(
   tenderId: string,
   itemId: string,
   payload: { status: ChecklistStatus; reviewer_name: string; reviewer_note?: string },
 ): Promise<ChecklistItem> {
+  if (isDemo) return reviewDemoChecklistItem(tenderId, itemId, payload)
   return request(`/checklist/${encodeURIComponent(tenderId)}/items/${encodeURIComponent(itemId)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -222,36 +243,67 @@ export function reviewChecklistItem(
   })
 }
 
-export function getAuditEvents(
+export async function getAuditEvents(
   tenderId: string,
   signal?: AbortSignal,
 ): Promise<AuditEventRecord[]> {
+  if (isDemo) return getDemoAuditEvents(tenderId)
   return request(`/audit/${encodeURIComponent(tenderId)}`, { signal })
 }
 
-export function getLatestEvaluation(signal?: AbortSignal): Promise<EvaluationReport> {
+export async function getLatestEvaluation(signal?: AbortSignal): Promise<EvaluationReport> {
+  if (isDemo) {
+    const res = await fetch('/eval/latest_eval.json', { signal, cache: 'no-store' })
+    if (!res.ok) throw new ApiError('Evaluation report not found.', res.status)
+    return (await res.json()) as EvaluationReport
+  }
   return request('/eval/latest', { signal })
 }
 
-export function getDashboardSummary(signal?: AbortSignal): Promise<PlatformDashboardSummary> {
+export async function getDashboardSummary(signal?: AbortSignal): Promise<PlatformDashboardSummary> {
+  if (isDemo) return getDemoDashboardSummary()
   return request('/dashboard/summary', { signal })
 }
 
-export function listTenders(signal?: AbortSignal): Promise<TenderSummaryItem[]> {
+export async function listTenders(signal?: AbortSignal): Promise<TenderSummaryItem[]> {
+  if (isDemo) return listDemoTenders()
   return request('/tenders', { signal })
 }
 
-export function deleteTender(tenderId: string): Promise<{ deleted: boolean; tender_id: string }> {
+export async function deleteTender(tenderId: string): Promise<{ deleted: boolean; tender_id: string }> {
+  if (isDemo) return deleteDemoTender(tenderId)
   return request(`/tenders/${encodeURIComponent(tenderId)}`, { method: 'DELETE' })
 }
 
 export async function downloadCompliancePdf(tenderId: string): Promise<Blob> {
   let response: Response
   try {
-    response = await fetch(`${BASE}/report/${encodeURIComponent(tenderId)}/pdf`, {
-      cache: 'no-store',
-    })
-  } catch {
+    if (isDemo) {
+      const ws = getWorkspace(tenderId)
+      if (!ws) throw new ApiError('Tender workspace not found in browser storage.', 404)
+      response = await fetch(`${BASE}/report`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tender_id: ws.tenderId,
+          filename: ws.tenderName,
+          total_clauses: ws.clauses.length,
+          impacts: ws.impacts,
+          checklist: ws.checklist,
+          risk_summary: ws.riskSummary ?? null,
+          version_history: ws.versionHistory ?? null,
+          dependency_graph: ws.dependencyGraph ?? null,
+          audit_events: ws.auditEvents ?? [],
+        }),
+        cache: 'no-store',
+      })
+    } else {
+      response = await fetch(`${BASE}/report/${encodeURIComponent(tenderId)}/pdf`, {
+        cache: 'no-store',
+      })
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err
     throw new ApiError('The reporting service could not be reached.', 0)
   }
   if (!response.ok) {
@@ -270,5 +322,30 @@ export function compareFiles<T>(
   const body = new FormData()
   body.append('tender', tender)
   body.append('amendment', amendment)
+  return uploadWithProgress<T>('/compare', body, onUploadProgress)
+}
+
+export function compareChainedAmendment<T>(
+  payload: {
+    tenderId: string
+    tenderName: string
+    amendment: File
+    clauses: TenderClause[]
+    checklist: ChecklistItem[]
+    impacts: unknown[]
+    versions: TenderVersionRecord[]
+    entries: ClauseVersionEntry[]
+  },
+  onUploadProgress?: (percent: number) => void,
+): Promise<T> {
+  const body = new FormData()
+  body.append('amendment', payload.amendment)
+  body.append('tender_id', payload.tenderId)
+  body.append('tender_name', payload.tenderName)
+  body.append('original_clauses_json', JSON.stringify(payload.clauses))
+  body.append('prior_checklist_json', JSON.stringify(payload.checklist))
+  body.append('prior_impacts_json', JSON.stringify(payload.impacts))
+  body.append('prior_versions_json', JSON.stringify(payload.versions))
+  body.append('prior_entries_json', JSON.stringify(payload.entries))
   return uploadWithProgress<T>('/compare', body, onUploadProgress)
 }

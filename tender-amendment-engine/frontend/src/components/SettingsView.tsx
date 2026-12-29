@@ -91,7 +91,7 @@ export function SettingsView({
           <div className="border-2 border-black bg-[#f6f6f4] p-3">
             <dt className="font-mono font-bold text-slate-600 uppercase">Deployment Mode</dt>
             <dd className="mt-1 font-bold text-black">
-              {isDemo ? 'Stateless Demo Mode (VITE_DEMO=true)' : 'Persistent FastAPI + SQLite (Local)'}
+              {isDemo ? 'Cloud Mode (Browser-Persisted Workspaces + Serverless API)' : 'Persistent FastAPI + SQLite (Local)'}
             </dd>
           </div>
           <div className="border-2 border-black bg-[#f6f6f4] p-3">

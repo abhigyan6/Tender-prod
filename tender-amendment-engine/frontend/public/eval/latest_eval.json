@@ -1,0 +1,170 @@
+{
+  "generated_at": "2026-12-23T08:02:00.504672+00:00",
+  "dataset_path": "eval\\datasets\\synthetic_benchmark.jsonl",
+  "split_evaluated": "test",
+  "dataset_size": 7,
+  "total_dataset_samples": 18,
+  "split_counts": {
+    "train": 6,
+    "dev": 5,
+    "test": 7
+  },
+  "synthetic_count": 7,
+  "real_count": 0,
+  "contains_synthetic_data": true,
+  "accuracy_disclaimer": "WARNING: 7/7 evaluated sample(s) are SYNTHETIC. Do NOT present these scores as real-world production accuracy.",
+  "leakage_check": {
+    "passed": true,
+    "duplicate_sample_ids": [],
+    "cross_split_amendment_overlaps": [],
+    "cross_split_pair_overlaps": []
+  },
+  "clause_match_precision": 1.0,
+  "clause_match_recall": 1.0,
+  "clause_match_f1": 1.0,
+  "change_classification_accuracy": 1.0,
+  "numerical_extraction_accuracy": 1.0,
+  "numerical_samples_count": 5,
+  "risk_category_accuracy": 1.0,
+  "risk_level_accuracy": 0.8571,
+  "false_negative_rate": 0.0,
+  "retrieval_comparison": [
+    {
+      "method": "BM25",
+      "available": true,
+      "status_note": "pure_python_bm25_okapi fallback (rank-bm25 not installed)",
+      "samples_evaluated": 7,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "top1_accuracy": 1.0,
+      "top3_recall": 1.0
+    },
+    {
+      "method": "Dense",
+      "available": true,
+      "status_note": "hashed_ngram_cosine baseline (sentence-transformers not loaded in CLI mode)",
+      "samples_evaluated": 7,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "top1_accuracy": 1.0,
+      "top3_recall": 1.0
+    },
+    {
+      "method": "Hybrid (RRF + Ref + Guardrail)",
+      "available": true,
+      "status_note": "Stage-1 exact ref + BM25 + dense + RRF + subject conflict guardrail",
+      "samples_evaluated": 7,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "top1_accuracy": 1.0,
+      "top3_recall": 1.0
+    },
+    {
+      "method": "Cross-Encoder Reranker",
+      "available": false,
+      "status_note": "Not installed in current runtime (optional sentence-transformers CrossEncoder).",
+      "samples_evaluated": 0,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "top1_accuracy": 0.0,
+      "top3_recall": 0.0
+    }
+  ],
+  "change_confusion_matrix": {
+    "labels": [
+      "DEADLINE_CHANGE",
+      "ELIGIBILITY_CHANGE",
+      "FINANCIAL_CHANGE",
+      "MODIFIED",
+      "NUMERICAL_CHANGE",
+      "TECHNICAL_CHANGE"
+    ],
+    "matrix": [
+      [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        1,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        2,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ]
+    ]
+  },
+  "risk_level_confusion_matrix": {
+    "labels": [
+      "HIGH",
+      "MEDIUM"
+    ],
+    "matrix": [
+      [
+        4,
+        1
+      ],
+      [
+        0,
+        2
+      ]
+    ]
+  },
+  "failure_examples": [
+    {
+      "sample_id": "SYN-TS-07",
+      "split": "test",
+      "is_synthetic": true,
+      "stage": "risk_level",
+      "expected": "HIGH",
+      "predicted": "MEDIUM (43)",
+      "amendment_text": "Clause 6.4: Performance Bank Guarantee validity is extended from 18 months to 24 months.",
+      "reason": "Score 43/100 (MEDIUM) = 0.22×req(62) + 0.22×severity(45) + 0.14×mandatory(45) + 0.14×financial(78) + 0.14×eligibility(8) + 0.14×deadline(5) + uncertainty(0.0)."
+    }
+  ],
+  "environment": {
+    "python": "3.12.4",
+    "rank_bm25_installed": false,
+    "sentence_transformers_installed": false
+  }
+}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, CheckCircle2, ClipboardCheck, LoaderCircle, MessageSquareText } from 'lucide-react'
-import { getChecklist, isDemo, listTenders, reviewChecklistItem } from '../api'
+import { getChecklist, listTenders, reviewChecklistItem } from '../api'
 import type { ChecklistItem, ChecklistStatus } from '../types'
 import { STATUS_LABEL, needsAttention } from '../lib/display'
 import { ProvenanceBadge, StatusPill } from './Badges'
@@ -21,7 +21,7 @@ export function ReviewQueueView({
   onQueueChanged: () => void
 }) {
   const [rows, setRows] = useState<QueueRow[]>([])
-  const [loading, setLoading] = useState(!isDemo)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<'ALL' | ChecklistStatus>('ALL')
   const [activeKey, setActiveKey] = useState<string | null>(null)
@@ -32,7 +32,6 @@ export function ReviewQueueView({
   const [feedback, setFeedback] = useState('')
 
   useEffect(() => {
-    if (isDemo) return
     const controller = new AbortController()
     listTenders(controller.signal)
       .then(async (tenders) => {
@@ -139,11 +138,7 @@ export function ReviewQueueView({
         </p>
       )}
 
-      {isDemo ? (
-        <div className="td-card p-8 text-center text-sm font-medium text-slate-700">
-          The cross-tender review queue requires the persistent FastAPI SQLite backend.
-        </div>
-      ) : loading ? (
+      {loading ? (
         <div className="td-card flex items-center justify-center gap-2 py-16 text-sm font-bold text-black uppercase">
           <LoaderCircle className="size-5 animate-spin text-[#ff5ca8]" aria-hidden />
           Loading pending review items…

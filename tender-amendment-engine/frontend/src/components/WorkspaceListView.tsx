@@ -8,7 +8,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react'
-import { deleteTender, isDemo, listTenders } from '../api'
+import { deleteTender, listTenders } from '../api'
 import type { TenderSummaryItem } from '../types'
 import { RISK_LEVEL_STYLE, formatTimestamp } from '../lib/display'
 
@@ -24,7 +24,7 @@ export function WorkspaceListView({
   onOpenTender: (tenderId: string, filename: string) => void
 }) {
   const [tenders, setTenders] = useState<TenderSummaryItem[]>([])
-  const [loading, setLoading] = useState(!isDemo)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ANALYZED' | 'INGESTED'>('ALL')
@@ -32,7 +32,6 @@ export function WorkspaceListView({
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
   useEffect(() => {
-    if (isDemo) return
     const controller = new AbortController()
     listTenders(controller.signal)
       .then((rows) => {
@@ -108,11 +107,7 @@ export function WorkspaceListView({
         </button>
       </header>
 
-      {isDemo ? (
-        <div className="td-card p-8 text-center text-sm font-medium text-slate-700">
-          Persistent multi-tender workspaces require the FastAPI SQLite backend.
-        </div>
-      ) : loading ? (
+      {loading ? (
         <div className="td-card flex items-center justify-center gap-2 py-16 text-sm font-bold text-black uppercase">
           <LoaderCircle className="size-5 animate-spin text-[#ff5ca8]" aria-hidden />
           Loading workspaces…

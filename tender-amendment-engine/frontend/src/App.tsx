@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ApiError,
   analyzeAmendment,
+  compareChainedAmendment,
   compareFiles,
   getAuditEvents,
   getChecklist,
@@ -15,6 +16,7 @@ import {
   reviewChecklistItem,
   saveChecklist,
 } from './api'
+import { saveWorkspace } from './lib/demoStore'
 import { AppShell, type AppRoute } from './components/AppShell'
 import type { ReviewSubmission } from './components/ChecklistView'
 import { DashboardView } from './components/DashboardView'
@@ -66,15 +68,6 @@ interface SavedSession {
 const SESSION_KEY = 'tender-amendment-checker:session'
 const REVIEWER_KEY = 'tenderdelta:reviewer-name'
 
-function readDemoResults(): Results | null {
-  if (!isDemo) return null
-  try {
-    return JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? 'null')
-  } catch {
-    return null
-  }
-}
-
 function readSession(): SavedSession | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY)
@@ -113,14 +106,10 @@ async function loadSample(name: string): Promise<File> {
 
 export default function App() {
   const health = useApiHealth()
-  const initialDemo = readDemoResults()
-  const initialSaved = !isDemo ? readSession() : null
+  const initialSaved = readSession()
 
-  const [route, setRoute] = useState<AppRoute>(() => {
-    if (isDemo) return initialDemo ? 'tender' : 'upload'
-    return initialSaved ? 'tender' : 'dashboard'
-  })
-  const [results, setResults] = useState<Results | null>(initialDemo)
+  const [route, setRoute] = useState<AppRoute>(() => (initialSaved ? 'tender' : 'dashboard'))
+  const [results, setResults] = useState<Results | null>(null)
   const [restoring, setRestoring] = useState(() => Boolean(initialSaved))
   const [progress, setProgress] = useState<Progress | null>(null)
   const [liveStats, setLiveStats] = useState<LiveExtractionStats | null>(null)
@@ -132,7 +121,6 @@ export default function App() {
   const runId = useRef(0)
 
   function refreshPendingBadge() {
-    if (isDemo) return
     getDashboardSummary()
       .then((s) => setPendingReviewTotal(s.pending_reviews))
       .catch(() => {
@@ -141,7 +129,6 @@ export default function App() {
   }
 
   useEffect(() => {
-    if (isDemo) return
     const controller = new AbortController()
     getDashboardSummary(controller.signal)
       .then((s) => {
@@ -154,7 +141,7 @@ export default function App() {
   }, [route])
 
   useEffect(() => {
-    if (isDemo || !initialSaved) return
+    if (!initialSaved) return
     const controller = new AbortController()
     loadTenderWorkspace(initialSaved.tenderId, initialSaved.corrigendumName, controller.signal)
       .then((loaded) => {
@@ -256,12 +243,17 @@ export default function App() {
           if (id === runId.current) setLiveStats((prev) => ({ ...(prev ?? {}), uploadPercent: pct }))
         })
         if (id !== runId.current) return
+        const stored = saveWorkspace(comparison)
         try {
-          sessionStorage.setItem(SESSION_KEY, JSON.stringify(comparison))
+          localStorage.setItem(
+            SESSION_KEY,
+            JSON.stringify({ tenderId: stored.tenderId, corrigendumName: stored.corrigendumName } satisfies SavedSession),
+          )
         } catch {
-          throw new Error('Allow tab storage or try smaller files to save the review.')
+          // Ignore storage restrictions
         }
-        setResults(comparison)
+        setResults(stored)
+        refreshPendingBadge()
         setRoute('tender')
         window.scrollTo({ top: 0 })
         return
@@ -327,54 +319,6 @@ export default function App() {
 
   async function submitHumanReview(itemId: string, submission: ReviewSubmission) {
     if (!results) return
-    if (isDemo) {
-      const now = new Date().toISOString()
-      const next = results.checklist.map((item) => {
-        if (item.item_id !== itemId) return item
-        const prev = item.audit_trail.at(-1)
-        return {
-          ...item,
-          status: submission.status,
-          reviewer_name: submission.reviewerName,
-          reviewer_note: submission.reviewerNote || null,
-          last_reviewed_at: now,
-          verification_source: 'HUMAN_VERIFIED' as const,
-          needs_human_review: submission.status === 'NEEDS_CLARIFICATION' || submission.status === 'NEEDS_REREVIEW',
-          audit_trail: [
-            ...item.audit_trail,
-            {
-              timestamp: now,
-              amendment_id: 'HUMAN-REVIEW',
-              change_type: 'CLARIFIED' as const,
-              previous_status: item.status,
-              new_status: submission.status,
-              delta_summary: `Human reviewer '${submission.reviewerName}' updated status from ${item.status} to ${submission.status}.`,
-              action_required: submission.reviewerNote || prev?.action_required || item.description,
-              confidence_score: 1.0,
-              needs_human_review: submission.status === 'NEEDS_CLARIFICATION',
-              review_reason: submission.reviewerNote || null,
-              original_clause_ref: prev?.original_clause_ref ?? {
-                clause_id: item.linked_clause_ids[0] ?? 'MANUAL',
-                page_number: 0,
-                excerpt: item.description.slice(0, 200),
-              },
-              amendment_ref: {
-                amendment_id: 'HUMAN-REVIEW',
-                page_number: prev?.amendment_ref.page_number ?? 0,
-                excerpt: submission.reviewerNote || `Reviewed by ${submission.reviewerName}`,
-              },
-              reviewer_name: submission.reviewerName,
-              reviewer_note: submission.reviewerNote || null,
-              verification_source: 'HUMAN_VERIFIED' as const,
-            },
-          ],
-        }
-      })
-      const updated = { ...results, checklist: next }
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(updated))
-      setResults(updated)
-      return
-    }
     const savedItem = await reviewChecklistItem(results.tenderId, itemId, {
       status: submission.status,
       reviewer_name: submission.reviewerName,
@@ -429,12 +373,6 @@ export default function App() {
         audit_trail: [...item.audit_trail, signoffEntry],
       }
     })
-    if (isDemo) {
-      const updated = { ...results, checklist: next }
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(updated))
-      setResults(updated)
-      return
-    }
     const saved = await saveChecklist(results.tenderId, next)
     setResults((current) =>
       current && current.tenderId === results.tenderId ? { ...current, checklist: saved } : current,
@@ -443,7 +381,53 @@ export default function App() {
   }
 
   async function addCorrigendum(file: File) {
-    if (!results || isDemo) return
+    if (!results) return
+    if (isDemo) {
+      if (file.size > 4000000) {
+        throw new Error('Choose a PDF smaller than 4 MB.')
+      }
+      const priorVersions = results.versionHistory?.versions ?? []
+      const seenEntryIds = new Set<string>()
+      const priorEntries = (
+        results.versionHistory?.consolidated_requirements.flatMap((req) => req.history) ?? []
+      ).filter((h) => {
+        if (seenEntryIds.has(h.clause_version_id)) return false
+        seenEntryIds.add(h.clause_version_id)
+        return true
+      })
+      const comparison = await compareChainedAmendment<Results>({
+        tenderId: results.tenderId,
+        tenderName: results.tenderName,
+        amendment: file,
+        clauses: results.clauses,
+        checklist: results.checklist,
+        impacts: results.impacts,
+        versions: priorVersions,
+        entries: priorEntries,
+      })
+      const nextEvent: AuditEventRecord = {
+        event_id: `evt-${Date.now().toString(36)}`,
+        tender_id: results.tenderId,
+        entity_type: 'amendment_report',
+        entity_id: file.name,
+        action: 'CORRIGENDUM_ADDED',
+        previous_value: `${priorVersions.filter((v) => v.doc_role === 'amendment').length} corrigendum(s)`,
+        new_value: `${comparison.impacts.length} total change(s)`,
+        actor: 'TenderDelta Engine',
+        verification_source: 'AI_GENERATED',
+        timestamp: new Date().toISOString(),
+        note: `Appended ${file.name} and recomputed version lineage, risk, and dependencies.`,
+      }
+      const stored = saveWorkspace({
+        ...comparison,
+        tenderQuality: results.tenderQuality ?? comparison.tenderQuality,
+        tenderTables: results.tenderTables ?? comparison.tenderTables,
+        auditEvents: [nextEvent, ...(results.auditEvents ?? [])],
+      })
+      setResults(stored)
+      refreshPendingBadge()
+      return
+    }
     const analysis = await analyzeAmendment(results.tenderId, file)
     const [report, events] = await Promise.all([
       getReport(results.tenderId),
@@ -478,8 +462,7 @@ export default function App() {
     runId.current++
     setRestoreFailed(false)
     try {
-      const storage = isDemo ? sessionStorage : localStorage
-      storage.removeItem(SESSION_KEY)
+      localStorage.removeItem(SESSION_KEY)
     } catch {
       // Ignore storage restrictions.
     }
@@ -505,7 +488,7 @@ export default function App() {
       >
         {isDemo && (
           <p className="border-b-2 border-black bg-[#ffe14d] px-4 py-1.5 text-center font-mono text-[11px] font-bold text-black uppercase">
-            Demo Mode · Use public PDFs only (4 MB combined). Reviews remain inside this browser tab.
+            Cloud Mode · Full workspace &amp; version history persisted privately in this browser (4 MB PDF limit).
           </p>
         )}
 
@@ -595,7 +578,7 @@ export default function App() {
             dependencyGraph={results.dependencyGraph}
             auditEvents={results.auditEvents}
             defaultReviewerName={reviewerName}
-            canAddCorrigendum={!isDemo}
+            canAddCorrigendum
             onAddCorrigendum={addCorrigendum}
             onMarkDone={markDone}
             onReviewItem={submitHumanReview}

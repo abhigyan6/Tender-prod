@@ -115,7 +115,7 @@ export function AppShell({
   const notifRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (isDemo || (!searchOpen && !notifOpen)) return
+    if (!searchOpen && !notifOpen) return
     const controller = new AbortController()
     listTenders(controller.signal)
       .then((rows) => {
@@ -125,7 +125,7 @@ export function AppShell({
         // Silently ignore background search/notification refresh failures
       })
     return () => controller.abort()
-  }, [isDemo, searchOpen, notifOpen])
+  }, [searchOpen, notifOpen])
 
   useEffect(() => {
     function handleOutside(event: MouseEvent) {
@@ -160,8 +160,8 @@ export function AppShell({
     { key: 'help', label: 'Help & Support', Icon: HelpCircle, demoVisible: true },
   ]
 
-  const visiblePrimary = navPrimary.filter((i) => !isDemo || i.demoVisible)
-  const visibleSystem = navSystem.filter((i) => !isDemo || i.demoVisible)
+  const visiblePrimary = navPrimary
+  const visibleSystem = navSystem
 
   const filteredMatches = searchQuery.trim()
     ? tendersCache.filter((t) => {
@@ -219,7 +219,7 @@ export function AppShell({
       <div className={`flex h-16 shrink-0 items-center border-b-2 border-black px-4 ${collapsed ? 'justify-center px-2' : 'justify-between'}`}>
         <button
           type="button"
-          onClick={() => go(isDemo ? (hasActiveTender ? 'tender' : 'upload') : 'dashboard')}
+          onClick={() => go('dashboard')}
           className="focus-visible:outline-2 focus-visible:outline-[#ff5ca8]"
           aria-label="TenderDelta Home"
         >
@@ -293,7 +293,7 @@ export function AppShell({
                 {reviewerName || 'Bid Reviewer'}
               </span>
               <span className="block font-mono text-[10px] text-slate-600 uppercase">
-                {isDemo ? 'Demo Tab' : 'Local Workspace'}
+                {isDemo ? 'Browser Storage' : 'Local Workspace'}
               </span>
             </span>
           )}
@@ -357,9 +357,8 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            {/* Global Search (hidden in demo mode) */}
-            {!isDemo && (
-              <div ref={searchRef} className="relative hidden md:block">
+            {/* Global Search */}
+            <div ref={searchRef} className="relative hidden md:block">
                 <Search
                   className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-black"
                   aria-hidden
@@ -410,7 +409,6 @@ export function AppShell({
                   </div>
                 )}
               </div>
-            )}
 
             {/* API Health Pill */}
             <span
@@ -421,8 +419,7 @@ export function AppShell({
             </span>
 
             {/* Notifications Popover */}
-            {!isDemo && (
-              <div ref={notifRef} className="relative">
+            <div ref={notifRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setNotifOpen((o) => !o)}
@@ -479,7 +476,6 @@ export function AppShell({
                   </div>
                 )}
               </div>
-            )}
 
             {/* Help shortcut */}
             <button

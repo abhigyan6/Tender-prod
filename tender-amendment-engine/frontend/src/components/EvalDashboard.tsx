@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, BarChart3, CheckCircle2, LoaderCircle, ShieldCheck, XCircle } from 'lucide-react'
-import { getLatestEvaluation, isDemo } from '../api'
+import { getLatestEvaluation } from '../api'
 import type { ConfusionMatrixData, EvaluationReport } from '../types'
 import { formatTimestamp } from '../lib/display'
 
@@ -58,13 +58,10 @@ function ConfusionMatrixTable({ title, data }: { title: string; data: ConfusionM
 
 export function EvalDashboard() {
   const [report, setReport] = useState<EvaluationReport | null>(null)
-  const [loading, setLoading] = useState(!isDemo)
-  const [error, setError] = useState<string | null>(
-    isDemo ? 'Evaluation reports are served by the local FastAPI backend. Run: python -m eval.run_eval' : null,
-  )
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (isDemo) return
     const controller = new AbortController()
     getLatestEvaluation(controller.signal)
       .then((data) => {
