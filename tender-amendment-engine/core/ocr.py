@@ -430,13 +430,16 @@ class EmbeddedEnglishOCR(OcrBackend):
     def read_page(self, page, dpi):
         # Bound raster size even for large-format pages.
         dpi = min(dpi, int(3000 * 72 / max(page.rect.width, page.rect.height)))
+        best = ""
         for resolution in dict.fromkeys((min(160, dpi), dpi)):
             try:
                 tp = page.get_textpage_ocr(language="eng", full=True, dpi=resolution,
                                            tessdata=str(self.data))
                 text = page.get_text(textpage=tp).strip()
-                if sum(c.isalnum() for c in text) >= 20:
-                    return OcrResult(text=text, engine=self.name, success=True,
+                if len(text) > len(best):
+                    best = text
+                if len(best) >= 500 or (resolution == dpi and sum(c.isalnum() for c in best) >= 20):
+                    return OcrResult(text=best, engine=self.name, success=True,
                                      warnings=["Check OCR text and numbers against the scan."])
             except Exception as exc:
                 logger.warning("Embedded OCR failed: %s", exc)

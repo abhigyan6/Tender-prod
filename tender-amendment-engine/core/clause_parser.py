@@ -710,6 +710,10 @@ def _parse_clauses_from_raw_pages(
             continue
 
         page_num = page_obj.page_number
+        if page_obj.ocr_engine == "pymupdf_tesseract" and current_lines:
+            flush()
+            current_id = None
+            current_title = current_section_heading = ""
         for line, _, _ in page_obj.lines:
             clean = line.strip()
             if not clean:
