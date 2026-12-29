@@ -88,19 +88,31 @@ def health(probe: bool = False):
         gk = os.environ.get("GEMINI_API_KEY", "").strip()
         probe_out: dict = {}
         if gk:
+            import time as _t
+            from core.impact_engine import _resolve_gemini_model
+
             model = _resolve_gemini_model(gk)
             probe_out["resolved_model"] = model
-            try:
-                r = _req.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gk}",
-                    json={"contents": [{"parts": [{"text": "Reply OK"}]}]},
-                    timeout=10,
-                )
-                probe_out["llm_status"] = r.status_code
-                if r.status_code != 200:
-                    probe_out["llm_error"] = r.json().get("error", {}).get("message", "")[:200]
-            except Exception as exc:
-                probe_out["llm_error"] = str(exc)[:200]
+            probe_out["tests"] = {}
+            for cand in dict.fromkeys([model, "gemini-flash-latest", "gemini-flash-lite-latest", "gemini-2.5-flash", "gemini-2.0-flash"]):
+                t0 = _t.monotonic()
+                try:
+                    r = _req.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{cand}:generateContent?key={gk}",
+                        json={
+                            "contents": [{"parts": [{"text": "Reply OK"}]}],
+                            "generationConfig": {"maxOutputTokens": 16},
+                        },
+                        timeout=8,
+                    )
+                    probe_out["tests"][cand] = {
+                        "status": r.status_code,
+                        "ms": round((_t.monotonic() - t0) * 1000),
+                    }
+                    if r.status_code != 200:
+                        probe_out["tests"][cand]["err"] = r.json().get("error", {}).get("message", "")[:120]
+                except Exception as exc:
+                    probe_out["tests"][cand] = {"err": str(exc)[:100], "ms": round((_t.monotonic() - t0) * 1000)}
             emb_model = os.environ.get("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001").strip()
             try:
                 er = _req.post(
