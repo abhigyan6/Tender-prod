@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from core.models import (
     TenderClause,
     TenderVersionRecord,
 )
+from core.ocr import detect_ocr_capabilities
 from core.risk_engine import build_bid_risk_summary
 from core.store import apply_impacts_to_checklist, save_checklist, save_tender
 from core.version_engine import (
@@ -37,9 +39,48 @@ from core.version_engine import (
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def _runtime_capabilities() -> dict:
+    gemini_key = bool(os.environ.get("GEMINI_API_KEY", "").strip())
+    groq_key = bool(os.environ.get("GROQ_API_KEY", "").strip())
+    openai_key = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    supa_url = bool(os.environ.get("SUPABASE_URL", "").strip())
+    supa_key = bool(
+        os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+        or os.environ.get("SUPABASE_ANON_KEY", "").strip()
+    )
+    llm_provider = (
+        "gemini"
+        if gemini_key
+        else "groq"
+        if groq_key
+        else "openai"
+        if openai_key
+        else "heuristic"
+    )
+    return {
+        "ocr": detect_ocr_capabilities(),
+        "dense_embeddings": {
+            "available": gemini_key,
+            "engine": (
+                f"gemini:{os.environ.get('GEMINI_EMBEDDING_MODEL', 'text-embedding-004').strip()}"
+                if gemini_key
+                else "hashed_ngram"
+            ),
+        },
+        "llm": {
+            "available": gemini_key or groq_key or openai_key,
+            "provider": llm_provider,
+        },
+        "shared_db": {
+            "configured": supa_url and supa_key,
+            "provider": "supabase" if (supa_url and supa_key) else "browser_local",
+        },
+    }
+
+
 @app.get("/api/compare")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", **_runtime_capabilities()}
 
 
 @app.post("/api/compare")
@@ -71,11 +112,15 @@ def compare(
     )
     resolved_amd_name = amendment.filename or "corrigendum.pdf"
 
+    caps = _runtime_capabilities()
+    ocr_enabled = any(caps["ocr"].values())
+    dense_enabled = bool(caps["dense_embeddings"]["available"])
+
     try:
         amendment_doc = parse_amendment_document(
             amendment.file.read(),
             document_name=resolved_amd_name,
-            enable_ocr=False,
+            enable_ocr=ocr_enabled,
         )
     except Exception as exc:
         raise HTTPException(422, "Use readable, unlocked PDF documents.") from exc
@@ -113,7 +158,7 @@ def compare(
             tender_doc = parse_tender_document(
                 tender.file.read(),
                 document_name=resolved_tender_name,
-                enable_ocr=False,
+                enable_ocr=ocr_enabled,
             )
         except Exception as exc:
             raise HTTPException(422, "Use readable, unlocked PDF documents.") from exc
@@ -135,7 +180,7 @@ def compare(
         clauses=clauses,
         amendments=amendments,
         checklist=checklist,
-        use_dense_model=False,
+        use_dense_model=dense_enabled,
         tender_quality=None if is_chained else tender_doc.quality,  # type: ignore[possibly-undefined]
         amendment_quality=amendment_doc.quality,
     )

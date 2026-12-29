@@ -15,6 +15,7 @@ of inventing text.
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import shutil
@@ -23,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 import pymupdf
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -309,6 +311,86 @@ class CallableOcrBackend(OcrBackend):
         return self._fn(image_bytes, lang)
 
 
+class GeminiVisionOcrBackend(OcrBackend):
+    """Cloud OCR backend powered by Gemini Vision REST API (zero binary/bundle bloat)."""
+
+    name = "gemini_vision"
+
+    def __init__(self) -> None:
+        self._api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        self._model = (
+            os.environ.get("GEMINI_OCR_MODEL", "").strip()
+            or os.environ.get("GEMINI_MODEL", "").strip()
+            or "gemini-2.5-flash"
+        )
+        self.available = bool(self._api_key)
+
+    def extract_text(self, image_bytes: bytes, lang: str = "en") -> OcrResult:
+        if not self._api_key:
+            return OcrResult(
+                engine=self.name,
+                success=False,
+                error="GEMINI_API_KEY is not configured.",
+            )
+        if not image_bytes:
+            return OcrResult(engine=self.name, success=False, error="Empty page image.")
+
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent?key={self._api_key}"
+        prompt = (
+            "Transcribe ALL visible text on this scanned tender document page verbatim. "
+            "Preserve clause numbers, headings, dates, currency amounts, units, and tables "
+            "(render tables using pipe-separated rows). Do NOT summarize, explain, or invent text. "
+            "Return only the transcribed text."
+        )
+        try:
+            resp = requests.post(
+                url,
+                headers={"Content-Type": "application/json"},
+                json={
+                    "contents": [
+                        {
+                            "parts": [
+                                {"text": prompt},
+                                {
+                                    "inline_data": {
+                                        "mime_type": "image/png",
+                                        "data": base64.b64encode(image_bytes).decode("ascii"),
+                                    }
+                                },
+                            ]
+                        }
+                    ],
+                    "generationConfig": {"temperature": 0.0},
+                },
+                timeout=35,
+            )
+            if resp.status_code != 200:
+                return OcrResult(
+                    engine=self.name,
+                    success=False,
+                    error=f"Gemini Vision OCR returned HTTP {resp.status_code}.",
+                )
+            data = resp.json()
+            parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+            text = "\n".join(str(p.get("text", "")) for p in parts if isinstance(p, dict)).strip()
+            if not text:
+                return OcrResult(
+                    engine=self.name,
+                    success=False,
+                    error="Gemini Vision OCR returned empty text.",
+                )
+            return OcrResult(
+                text=text,
+                confidence=None,
+                engine=self.name,
+                success=True,
+                warnings=["Page text recovered via Gemini Vision OCR; verify critical numbers against the original scan."],
+            )
+        except Exception as exc:
+            logger.warning("Gemini Vision OCR failed: %s", exc)
+            return OcrResult(engine=self.name, success=False, error=str(exc))
+
+
 class UnavailableOcrBackend(OcrBackend):
     name = "none"
     available = False
@@ -319,7 +401,8 @@ class UnavailableOcrBackend(OcrBackend):
             success=False,
             error=(
                 "No OCR engine is available in this environment. "
-                "Install optional OCR support (paddleocr + paddlepaddle, or Tesseract + pytesseract)."
+                "Set GEMINI_API_KEY for Gemini Vision OCR, or install optional local OCR "
+                "(paddleocr + paddlepaddle, or Tesseract + pytesseract)."
             ),
         )
 
@@ -327,6 +410,7 @@ class UnavailableOcrBackend(OcrBackend):
 def detect_ocr_capabilities() -> dict[str, bool]:
     """Inspect which optional OCR backends are available in the current runtime."""
     return {
+        "gemini_vision": GeminiVisionOcrBackend().available,
         "paddleocr": PaddleOcrBackend().available,
         "tesseract": TesseractOcrBackend().available,
         "easyocr": EasyOcrBackend().available,
@@ -338,7 +422,7 @@ def get_ocr_backend(preferred: Optional[str] = None, force_refresh: bool = False
     """
     Resolve the best available OCR backend.
 
-    Respects `OCR_ENGINE` env var (`paddleocr`, `tesseract`, `easyocr`, `auto`, `none`).
+    Respects `OCR_ENGINE` env var (`gemini_vision`, `paddleocr`, `tesseract`, `easyocr`, `auto`, `none`).
     """
     global _CACHED_BACKEND, _BACKEND_INITIALIZED
     choice = (preferred or os.environ.get("OCR_ENGINE") or "auto").strip().lower()
@@ -351,14 +435,21 @@ def get_ocr_backend(preferred: Optional[str] = None, force_refresh: bool = False
 
     with _BACKEND_LOCK:
         candidates: list[OcrBackend]
-        if choice == "paddleocr":
+        if choice == "gemini_vision":
+            candidates = [GeminiVisionOcrBackend()]
+        elif choice == "paddleocr":
             candidates = [PaddleOcrBackend()]
         elif choice == "tesseract":
             candidates = [TesseractOcrBackend()]
         elif choice == "easyocr":
             candidates = [EasyOcrBackend()]
         else:
-            candidates = [PaddleOcrBackend(), TesseractOcrBackend(), EasyOcrBackend()]
+            candidates = [
+                PaddleOcrBackend(),
+                TesseractOcrBackend(),
+                EasyOcrBackend(),
+                GeminiVisionOcrBackend(),
+            ]
 
         selected: OcrBackend = next((b for b in candidates if b.available), UnavailableOcrBackend())
         if preferred is None:

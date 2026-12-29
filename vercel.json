@@ -9,6 +9,9 @@
     "api/report.py": {
       "maxDuration": 60,
       "includeFiles": "tender-amendment-engine/core/**"
+    },
+    "api/workspaces.py": {
+      "maxDuration": 30
     }
   },
   "headers": [

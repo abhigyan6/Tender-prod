@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
 import threading
 from collections import Counter
@@ -9,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 import numpy as np
+import requests
 
 try:
     from rank_bm25 import BM25Okapi as _RankBM25Okapi  # type: ignore
@@ -105,8 +107,56 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
 _HASH_DIM = 2048
 
 
+class _GeminiEmbedder:
+    """Lightweight cloud dense embedder using Gemini batchEmbedContents REST API."""
+
+    def __init__(self, api_key: str, model: Optional[str] = None) -> None:
+        self._api_key = api_key
+        self._model = (
+            model
+            or os.environ.get("GEMINI_EMBEDDING_MODEL", "").strip()
+            or "text-embedding-004"
+        )
+        self.engine_name = f"gemini:{self._model}"
+
+    def encode(self, texts: list[str], normalize_embeddings: bool = True) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, 1), dtype=np.float32)
+
+        model_path = self._model if self._model.startswith("models/") else f"models/{self._model}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/{model_path}:batchEmbedContents?key={self._api_key}"
+        vectors: list[list[float]] = []
+
+        for start in range(0, len(texts), 50):
+            batch = texts[start : start + 50]
+            body = {
+                "requests": [
+                    {
+                        "model": model_path,
+                        "content": {"parts": [{"text": (t or " ")[:6000]}]},
+                    }
+                    for t in batch
+                ]
+            }
+            resp = requests.post(url, json=body, timeout=20)
+            if resp.status_code != 200:
+                raise RuntimeError(f"Gemini embeddings HTTP {resp.status_code}")
+            embs = resp.json().get("embeddings", [])
+            if len(embs) != len(batch):
+                raise RuntimeError("Gemini embeddings count mismatch")
+            for item in embs:
+                vectors.append([float(x) for x in item.get("values", [])])
+
+        mat = np.asarray(vectors, dtype=np.float32)
+        if normalize_embeddings and mat.shape[0] > 0:
+            norms = np.linalg.norm(mat, axis=1, keepdims=True)
+            norms = np.where(norms > 0, norms, 1.0)
+            mat = mat / norms
+        return mat
+
+
 def get_embedder():
-    """Thread-safe lazy loader for sentence-transformers all-MiniLM-L6-v2 with bounded retry."""
+    """Thread-safe lazy loader for local sentence-transformers or Gemini API dense embeddings."""
     global _EMBEDDER, _EMBEDDER_FAILED_COUNT
     if _EMBEDDER is not None:
         return _EMBEDDER
@@ -121,9 +171,17 @@ def get_embedder():
             from sentence_transformers import SentenceTransformer
 
             _EMBEDDER = SentenceTransformer("all-MiniLM-L6-v2")
+            return _EMBEDDER
         except Exception:
-            _EMBEDDER_FAILED_COUNT += 1
-            _EMBEDDER = None
+            pass
+
+        gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if gemini_key:
+            _EMBEDDER = _GeminiEmbedder(gemini_key)
+            return _EMBEDDER
+
+        _EMBEDDER_FAILED_COUNT += 1
+        _EMBEDDER = None
         return _EMBEDDER
 
 
@@ -308,8 +366,12 @@ class HybridClauseMatcher:
 
         if clauses:
             if self.embedder is not None:
-                embs = self.embedder.encode(self.clause_texts, normalize_embeddings=True)
-                self.embeddings = np.asarray(embs, dtype=np.float32)
+                try:
+                    embs = self.embedder.encode(self.clause_texts, normalize_embeddings=True)
+                    self.embeddings = np.asarray(embs, dtype=np.float32)
+                except Exception:
+                    self.embedder = None
+                    self.embeddings = _hashed_ngram_vectors(self.clause_texts)
             else:
                 self.embeddings = _hashed_ngram_vectors(self.clause_texts)
 
@@ -322,8 +384,11 @@ class HybridClauseMatcher:
         if not self.clauses:
             return np.zeros(0, dtype=np.float32)
         if self.embedder is not None:
-            q_emb = self.embedder.encode([query], normalize_embeddings=True)
-            q_vec = np.asarray(q_emb, dtype=np.float32)
+            try:
+                q_emb = self.embedder.encode([query], normalize_embeddings=True)
+                q_vec = np.asarray(q_emb, dtype=np.float32)
+            except Exception:
+                q_vec = _hashed_ngram_vectors([query])
         else:
             q_vec = _hashed_ngram_vectors([query])
 

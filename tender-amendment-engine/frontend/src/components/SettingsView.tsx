@@ -91,14 +91,58 @@ export function SettingsView({
           <div className="border-2 border-black bg-[#f6f6f4] p-3">
             <dt className="font-mono font-bold text-slate-600 uppercase">Deployment Mode</dt>
             <dd className="mt-1 font-bold text-black">
-              {isDemo ? 'Cloud Mode (Browser-Persisted Workspaces + Serverless API)' : 'Persistent FastAPI + SQLite (Local)'}
+              {isDemo
+                ? healthInfo?.shared_db?.configured
+                  ? 'Vercel Cloud (Shared Supabase Postgres)'
+                  : 'Vercel Cloud (Browser Storage + Serverless API)'
+                : 'Persistent FastAPI + SQLite (Local)'}
             </dd>
           </div>
           <div className="border-2 border-black bg-[#f6f6f4] p-3">
-            <dt className="font-mono font-bold text-slate-600 uppercase">API Endpoint Proxy</dt>
-            <dd className="mt-1 font-mono font-bold text-black">/api → http://127.0.0.1:8000</dd>
+            <dt className="font-mono font-bold text-slate-600 uppercase">API Endpoint</dt>
+            <dd className="mt-1 font-mono font-bold text-black">
+              {isDemo ? '/api/compare · /api/report · /api/workspaces' : '/api → http://127.0.0.1:8000'}
+            </dd>
           </div>
         </dl>
+        {healthInfo && (healthInfo.llm || healthInfo.dense_embeddings || healthInfo.shared_db) && (
+          <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {healthInfo.shared_db && (
+              <div
+                className={`border-2 border-black p-2.5 font-mono text-[10px] font-bold uppercase ${
+                  healthInfo.shared_db.configured ? 'bg-[#2ee6a6] text-black' : 'bg-[#ffe14d] text-black'
+                }`}
+              >
+                <span className="block text-black">Shared Database</span>
+                <span className="mt-0.5 block">
+                  {healthInfo.shared_db.configured ? 'SUPABASE POSTGRES ACTIVE' : 'BROWSER LOCALSTORAGE'}
+                </span>
+              </div>
+            )}
+            {healthInfo.llm && (
+              <div
+                className={`border-2 border-black p-2.5 font-mono text-[10px] font-bold uppercase ${
+                  healthInfo.llm.available ? 'bg-[#2ee6a6] text-black' : 'bg-[#ffe14d] text-black'
+                }`}
+              >
+                <span className="block text-black">LLM Analysis</span>
+                <span className="mt-0.5 block">
+                  {healthInfo.llm.available ? `${healthInfo.llm.provider} ACTIVE` : 'HEURISTIC FALLBACK'}
+                </span>
+              </div>
+            )}
+            {healthInfo.dense_embeddings && (
+              <div
+                className={`border-2 border-black p-2.5 font-mono text-[10px] font-bold uppercase ${
+                  healthInfo.dense_embeddings.available ? 'bg-[#2ee6a6] text-black' : 'bg-[#ffe14d] text-black'
+                }`}
+              >
+                <span className="block text-black">Dense Embeddings</span>
+                <span className="mt-0.5 block truncate">{healthInfo.dense_embeddings.engine}</span>
+              </div>
+            )}
+          </div>
+        )}
         {healthErr ? (
           <p className="mt-4 border-2 border-black bg-[#ffe5ea] p-3 text-xs font-bold text-[#881337]">{healthErr}</p>
         ) : healthInfo?.ocr ? (
@@ -128,9 +172,11 @@ export function SettingsView({
           <ShieldCheck className="size-4" aria-hidden /> Security &amp; API Keys
         </p>
         <p className="mt-1.5 leading-relaxed">
-          Optional LLM keys (<code>GEMINI_API_KEY</code>, <code>GROQ_API_KEY</code>, <code>OPENAI_API_KEY</code>) are
-          read strictly on the Python server via <code>.env</code> / environment variables and are never exposed to the
-          browser frontend.
+          All keys are read strictly server-side from environment variables and never exposed to the browser:
+          <code> GEMINI_API_KEY</code> enables <strong>Gemini LLM analysis</strong>, <strong>Gemini Vision OCR</strong>{' '}
+          for scanned PDFs, and <strong>dense embeddings</strong>; <code>SUPABASE_URL</code> +{' '}
+          <code>SUPABASE_SERVICE_ROLE_KEY</code> enable shared cross-device Postgres workspace storage (run{' '}
+          <code>supabase_schema.sql</code> once in Supabase SQL Editor).
         </p>
       </section>
     </main>

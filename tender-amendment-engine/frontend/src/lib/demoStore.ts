@@ -81,12 +81,66 @@ function safeReadAll(): StoredWorkspace[] {
   return []
 }
 
-function safeWriteAll(items: StoredWorkspace[]): void {
+export function safeWriteAll(items: StoredWorkspace[]): void {
   try {
     localStorage.setItem(WORKSPACES_KEY, JSON.stringify(items))
   } catch {
     throw new Error('Browser storage is full. Delete an older tender workspace in My Tenders and try again.')
   }
+}
+
+let _cloudSyncPromise: Promise<boolean> | null = null
+let _cloudConfigured: boolean | null = null
+
+export function isCloudDbActive(): boolean {
+  return _cloudConfigured === true
+}
+
+export async function syncWorkspacesFromCloud(force = false): Promise<boolean> {
+  if (_cloudSyncPromise && !force) return _cloudSyncPromise
+  _cloudSyncPromise = (async () => {
+    try {
+      const res = await fetch('/api/workspaces', { cache: 'no-store' })
+      if (!res.ok) {
+        _cloudConfigured = false
+        return false
+      }
+      const data = (await res.json()) as { shared_db?: boolean; workspaces?: StoredWorkspace[] }
+      _cloudConfigured = Boolean(data.shared_db)
+      if (!data.shared_db || !Array.isArray(data.workspaces)) return false
+      safeWriteAll(data.workspaces)
+      return true
+    } catch {
+      _cloudConfigured = false
+      return false
+    } finally {
+      _cloudSyncPromise = null
+    }
+  })()
+  return _cloudSyncPromise
+}
+
+function pushWorkspaceToCloud(record: StoredWorkspace): void {
+  fetch('/api/workspaces', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      tenderId: record.tenderId,
+      tenderName: record.tenderName,
+      createdAt: record.createdAt,
+      payload: record,
+    }),
+  }).catch(() => {
+    // Keep localStorage copy even if network/cloud sync fails
+  })
+}
+
+function deleteWorkspaceFromCloud(tenderId: string): void {
+  fetch(`/api/workspaces?id=${encodeURIComponent(tenderId)}`, {
+    method: 'DELETE',
+  }).catch(() => {
+    // Ignore transient cloud delete errors
+  })
 }
 
 function makeEventId(): string {
@@ -121,6 +175,7 @@ export function saveWorkspace(input: Omit<StoredWorkspace, 'createdAt' | 'auditE
   }
   const next = [record, ...all.filter((w) => w.tenderId !== input.tenderId)]
   safeWriteAll(next)
+  pushWorkspaceToCloud(record)
   return record
 }
 
@@ -168,6 +223,7 @@ export function deleteDemoTender(tenderId: string): { deleted: boolean; tender_i
   const all = safeReadAll()
   const next = all.filter((w) => w.tenderId !== tenderId)
   safeWriteAll(next)
+  deleteWorkspaceFromCloud(tenderId)
   return { deleted: next.length < all.length, tender_id: tenderId }
 }
 

@@ -10,6 +10,7 @@ import {
   listDemoTenders,
   reviewDemoChecklistItem,
   saveDemoChecklist,
+  syncWorkspacesFromCloud,
 } from './lib/demoStore'
 import type {
   AmendmentAnalysisResponse,
@@ -86,6 +87,9 @@ function pdfForm(file: File): FormData {
 export interface HealthInfo {
   status: string
   ocr?: Record<string, boolean>
+  dense_embeddings?: { available: boolean; engine: string }
+  llm?: { available: boolean; provider: string }
+  shared_db?: { configured: boolean; provider: string }
 }
 
 export async function getHealthInfo(signal?: AbortSignal): Promise<HealthInfo> {
@@ -173,7 +177,10 @@ export function analyzeAmendment(
 }
 
 export async function getChecklist(tenderId: string, signal?: AbortSignal): Promise<ChecklistStateResponse> {
-  if (isDemo) return getDemoChecklistState(tenderId)
+  if (isDemo) {
+    if (!getWorkspace(tenderId)) await syncWorkspacesFromCloud()
+    return getDemoChecklistState(tenderId)
+  }
   return request(`/checklist/${encodeURIComponent(tenderId)}`, { signal })
 }
 
@@ -261,12 +268,18 @@ export async function getLatestEvaluation(signal?: AbortSignal): Promise<Evaluat
 }
 
 export async function getDashboardSummary(signal?: AbortSignal): Promise<PlatformDashboardSummary> {
-  if (isDemo) return getDemoDashboardSummary()
+  if (isDemo) {
+    await syncWorkspacesFromCloud()
+    return getDemoDashboardSummary()
+  }
   return request('/dashboard/summary', { signal })
 }
 
 export async function listTenders(signal?: AbortSignal): Promise<TenderSummaryItem[]> {
-  if (isDemo) return listDemoTenders()
+  if (isDemo) {
+    await syncWorkspacesFromCloud()
+    return listDemoTenders()
+  }
   return request('/tenders', { signal })
 }
 
